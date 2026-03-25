@@ -1,0 +1,574 @@
+openapi: 3.1.0
+
+info:
+  title: UNO Bot Challenge API
+  version: 1.0.0
+  description: |
+    HTTP API that each UNO bot must implement. The game engine calls `POST /play`
+    on every turn and `POST /event` for all game lifecycle notifications.
+
+paths:
+  /play:
+    post:
+      summary: Make a move
+      description: |
+        Called by the game engine when it is your bot's turn. Your bot must inspect
+        the current game state and respond with exactly one action: play a card from
+        its hand, or draw a card.
+
+        An invalid or unparseable response is treated as an invalid move: the engine
+        forces a draw and adds **+10 penalty points** to your score for that round.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlayRequest'
+            example:
+              gameId: game_123
+              roundId: round_5
+              playerId: bot_1
+              hand:
+                - id: card_1
+                  color: red
+                  value: "5"
+                - id: card_2
+                  color: blue
+                  value: skip
+                - id: card_3
+                  color: red
+                  value: draw_two
+                - id: card_4
+                  color: green
+                  value: "0"
+              topCard:
+                color: red
+                value: "7"
+              opponents:
+                - playerId: bot_2
+                  cardCount: 3
+                - playerId: bot_3
+                  cardCount: 7
+                - playerId: bot_4
+                  cardCount: 5
+      responses:
+        "200":
+          description: A valid move decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayResponse'
+              examples:
+                play_card:
+                  summary: Play a card
+                  value:
+                    action: play_card
+                    cardId: card_1
+                draw:
+                  summary: Draw a card
+                  value:
+                    action: draw
+
+  /event:
+    post:
+      summary: Receive a game event
+      description: |
+        Called by the game engine to notify your bot about game lifecycle events:
+        session start/end, round start/end, cards played or drawn, skips, and
+        penalties.
+
+        A no-op implementation is valid: accept the request and return HTTP 200
+        without acting on the body. Extend this endpoint incrementally as your
+        strategy requires.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnyEvent'
+            examples:
+              session_started:
+                summary: Session started
+                value:
+                  gameId: game_123
+                  roundId: null
+                  event: session_started
+                  payload:
+                    players:
+                      - playerId: bot_1
+                      - playerId: bot_2
+                      - playerId: bot_3
+                      - playerId: bot_4
+                    totalRounds: 10
+              card_played:
+                summary: A player played a card
+                value:
+                  gameId: game_123
+                  roundId: round_5
+                  event: card_played
+                  payload:
+                    playerId: bot_2
+                    card:
+                      color: red
+                      value: skip
+                    newTopCard:
+                      color: red
+                      value: skip
+                    remainingCardCount: 4
+      responses:
+        "200":
+          description: Event acknowledged. Body is ignored by the engine.
+          content:
+            application/json:
+              schema:
+                type: object
+              example: {}
+
+components:
+  schemas:
+
+    # -----------------------------------------------------------------------
+    # Shared primitive types
+    # -----------------------------------------------------------------------
+
+    CardColor:
+      type: string
+      enum: [red, blue, green, yellow]
+      description: The colour of a card.
+
+    CardValue:
+      type: string
+      enum: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", skip, draw_two]
+      description: |
+        The value of a card. Number cards are represented as strings (`"0"`–`"9"`).
+        Special cards are `"skip"` and `"draw_two"`.
+
+    # -----------------------------------------------------------------------
+    # Card schemas
+    # -----------------------------------------------------------------------
+
+    Card:
+      type: object
+      description: A card without an instance identifier. Used for the top of the discard pile and in event payloads.
+      required: [color, value]
+      properties:
+        color:
+          $ref: '#/components/schemas/CardColor'
+        value:
+          $ref: '#/components/schemas/CardValue'
+
+    HandCard:
+      type: object
+      description: A card in your hand. Includes a unique instance `id` that you must reference when playing the card.
+      required: [id, color, value]
+      properties:
+        id:
+          type: string
+          description: Unique identifier for this card instance.
+        color:
+          $ref: '#/components/schemas/CardColor'
+        value:
+          $ref: '#/components/schemas/CardValue'
+
+    # -----------------------------------------------------------------------
+    # /play request and response
+    # -----------------------------------------------------------------------
+
+    Opponent:
+      type: object
+      description: Public information about another player at the table.
+      required: [playerId, cardCount]
+      properties:
+        playerId:
+          type: string
+          description: Identifier of the opponent.
+        cardCount:
+          type: integer
+          minimum: 0
+          description: Number of cards currently in the opponent's hand.
+
+    PlayRequest:
+      type: object
+      description: |
+        The game state sent to your bot on its turn. Contains everything needed to
+        determine which moves are legal.
+      required: [gameId, roundId, playerId, hand, topCard, opponents]
+      properties:
+        gameId:
+          type: string
+          description: Unique identifier for the current game session.
+        roundId:
+          type: string
+          description: Unique identifier for the current round.
+        playerId:
+          type: string
+          description: Your bot's identifier in this game.
+        hand:
+          type: array
+          items:
+            $ref: '#/components/schemas/HandCard'
+          description: The cards currently in your hand at the start of this turn.
+        topCard:
+          $ref: '#/components/schemas/Card'
+          description: |
+            The card currently on top of the discard pile. A legal play must match
+            this card's `color` or `value`.
+        opponents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Opponent'
+          description: Public information about the other players at the table.
+
+    PlayCardAction:
+      type: object
+      description: Play a specific card from your hand.
+      required: [action, cardId]
+      properties:
+        action:
+          type: string
+          enum: [play_card]
+        cardId:
+          type: string
+          description: The `id` of the card you want to play. Must be present in your hand and legal to play.
+
+    DrawAction:
+      type: object
+      description: |
+        Draw a card instead of playing. Always legal, even when you hold playable cards.
+        Your turn ends immediately after drawing.
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [draw]
+
+    PlayResponse:
+      oneOf:
+        - $ref: '#/components/schemas/PlayCardAction'
+        - $ref: '#/components/schemas/DrawAction'
+      discriminator:
+        propertyName: action
+        mapping:
+          play_card: '#/components/schemas/PlayCardAction'
+          draw: '#/components/schemas/DrawAction'
+
+    # -----------------------------------------------------------------------
+    # /event schemas — each event is a complete envelope schema so that the
+    # discriminator on `event` is within the schema itself, enabling proper
+    # OpenAPI discriminator support. Session-level events type `roundId` as
+    # null; round/turn-level events type it as a non-null string.
+    # -----------------------------------------------------------------------
+
+    AnyEvent:
+      oneOf:
+        - $ref: '#/components/schemas/SessionStartedEvent'
+        - $ref: '#/components/schemas/SessionEndedEvent'
+        - $ref: '#/components/schemas/RoundStartedEvent'
+        - $ref: '#/components/schemas/RoundEndedEvent'
+        - $ref: '#/components/schemas/CardPlayedEvent'
+        - $ref: '#/components/schemas/CardDrawnEvent'
+        - $ref: '#/components/schemas/PlayerSkippedEvent'
+        - $ref: '#/components/schemas/PenaltyAppliedEvent'
+      discriminator:
+        propertyName: event
+        mapping:
+          session_started: '#/components/schemas/SessionStartedEvent'
+          session_ended: '#/components/schemas/SessionEndedEvent'
+          round_started: '#/components/schemas/RoundStartedEvent'
+          round_ended: '#/components/schemas/RoundEndedEvent'
+          card_played: '#/components/schemas/CardPlayedEvent'
+          card_drawn: '#/components/schemas/CardDrawnEvent'
+          player_skipped: '#/components/schemas/PlayerSkippedEvent'
+          penalty_applied: '#/components/schemas/PenaltyAppliedEvent'
+
+    # --- Session-level events (roundId is always null) ---
+
+    SessionStartedEvent:
+      type: object
+      description: Fired once at the beginning of the game session, before any rounds begin.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: 'null'
+          description: Always null for session-level events.
+        event:
+          type: string
+          enum: [session_started]
+        payload:
+          $ref: '#/components/schemas/SessionStartedPayload'
+
+    SessionStartedPayload:
+      type: object
+      required: [players, totalRounds]
+      properties:
+        players:
+          type: array
+          items:
+            type: object
+            required: [playerId]
+            properties:
+              playerId:
+                type: string
+          description: All players participating in this session.
+        totalRounds:
+          type: integer
+          description: The number of rounds that will be played.
+
+    SessionEndedEvent:
+      type: object
+      description: Fired once after all rounds are complete. Contains the final standings.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: 'null'
+          description: Always null for session-level events.
+        event:
+          type: string
+          enum: [session_ended]
+        payload:
+          $ref: '#/components/schemas/SessionEndedPayload'
+
+    SessionEndedPayload:
+      type: object
+      required: [finalStandings]
+      properties:
+        finalStandings:
+          type: array
+          description: One entry per player, sorted by rank ascending (rank 1 = winner).
+          items:
+            type: object
+            required: [playerId, totalScore, rank]
+            properties:
+              playerId:
+                type: string
+              totalScore:
+                type: integer
+                description: Cumulative penalty points across all rounds. Lower is better.
+              rank:
+                type: integer
+                minimum: 1
+                description: Final rank (1 = winner).
+
+    # --- Round/turn-level events (roundId is always a non-null string) ---
+
+    RoundStartedEvent:
+      type: object
+      description: Fired at the beginning of each round. Players are listed in turn order for this round.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: string
+          description: Identifier for the current round.
+        event:
+          type: string
+          enum: [round_started]
+        payload:
+          $ref: '#/components/schemas/RoundStartedPayload'
+
+    RoundStartedPayload:
+      type: object
+      required: [roundNumber, players, topCard]
+      properties:
+        roundNumber:
+          type: integer
+          minimum: 1
+          description: The current round number, starting at 1.
+        players:
+          type: array
+          description: All players in this round, **in turn order**. The first entry acts first. Turn order is randomised each round.
+          items:
+            type: object
+            required: [playerId, cardCount]
+            properties:
+              playerId:
+                type: string
+              cardCount:
+                type: integer
+                minimum: 0
+                description: Number of cards in the player's starting hand.
+        topCard:
+          $ref: '#/components/schemas/Card'
+          description: The card placed face-up to start the discard pile.
+
+    RoundEndedEvent:
+      type: object
+      description: Fired when a player goes out, ending the round. Includes per-round and cumulative scores.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: string
+        event:
+          type: string
+          enum: [round_ended]
+        payload:
+          $ref: '#/components/schemas/RoundEndedPayload'
+
+    RoundEndedPayload:
+      type: object
+      required: [roundNumber, winner, scores]
+      properties:
+        roundNumber:
+          type: integer
+          minimum: 1
+          description: The round that just ended.
+        winner:
+          type: string
+          description: The `playerId` of the player who went out.
+        scores:
+          type: array
+          description: One entry per player with round and cumulative scores.
+          items:
+            type: object
+            required: [playerId, roundScore, cumulativeScore]
+            properties:
+              playerId:
+                type: string
+              roundScore:
+                type: integer
+                minimum: 0
+                description: Penalty points earned this round (0 for the winner).
+              cumulativeScore:
+                type: integer
+                minimum: 0
+                description: Total penalty points across all rounds so far.
+
+    CardPlayedEvent:
+      type: object
+      description: Fired when a player plays a card from their hand.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: string
+        event:
+          type: string
+          enum: [card_played]
+        payload:
+          $ref: '#/components/schemas/CardPlayedPayload'
+
+    CardPlayedPayload:
+      type: object
+      required: [playerId, card, newTopCard, remainingCardCount]
+      properties:
+        playerId:
+          type: string
+          description: The player who played the card.
+        card:
+          $ref: '#/components/schemas/Card'
+          description: The card that was played.
+        newTopCard:
+          $ref: '#/components/schemas/Card'
+          description: The new top of the discard pile after this play.
+        remainingCardCount:
+          type: integer
+          minimum: 0
+          description: Number of cards remaining in the player's hand after playing.
+
+    CardDrawnEvent:
+      type: object
+      description: Fired when a player draws one or more cards, for any reason.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: string
+        event:
+          type: string
+          enum: [card_drawn]
+        payload:
+          $ref: '#/components/schemas/CardDrawnPayload'
+
+    CardDrawnPayload:
+      type: object
+      required: [playerId, cardCount, reason, newCardCount]
+      properties:
+        playerId:
+          type: string
+          description: The player who drew cards.
+        cardCount:
+          type: integer
+          enum: [1, 2]
+          description: Number of cards drawn in this event.
+        reason:
+          type: string
+          enum: [voluntary, draw_two, penalty]
+          description: |
+            Why the cards were drawn:
+            - `voluntary` — the player chose to draw on their turn.
+            - `draw_two` — the player was forced to draw by a Draw Two card.
+            - `penalty` — the player drew as a result of an invalid move penalty.
+        newCardCount:
+          type: integer
+          minimum: 0
+          description: Total number of cards in the player's hand after drawing.
+
+    PlayerSkippedEvent:
+      type: object
+      description: Fired when a player's turn is skipped as the result of a special card effect.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: string
+        event:
+          type: string
+          enum: [player_skipped]
+        payload:
+          $ref: '#/components/schemas/PlayerSkippedPayload'
+
+    PlayerSkippedPayload:
+      type: object
+      required: [playerId, cause]
+      properties:
+        playerId:
+          type: string
+          description: The player whose turn was skipped.
+        cause:
+          type: string
+          enum: [skip_card, draw_two]
+          description: |
+            The reason the player was skipped:
+            - `skip_card` — a Skip card was played targeting this player.
+            - `draw_two` — a Draw Two card was played; this player drew 2 cards and their turn was skipped.
+
+    PenaltyAppliedEvent:
+      type: object
+      description: Fired when a player receives a +10 penalty for an invalid move.
+      required: [gameId, roundId, event, payload]
+      properties:
+        gameId:
+          type: string
+        roundId:
+          type: string
+        event:
+          type: string
+          enum: [penalty_applied]
+        payload:
+          $ref: '#/components/schemas/PenaltyAppliedPayload'
+
+    PenaltyAppliedPayload:
+      type: object
+      required: [playerId, penaltyPoints, reason]
+      properties:
+        playerId:
+          type: string
+          description: The player who received the penalty.
+        penaltyPoints:
+          type: integer
+          description: The number of penalty points applied. Currently always 10.
+          enum: [10]
+        reason:
+          type: string
+          description: The reason for the penalty. Currently always `"invalid_move"`.
+          enum: [invalid_move]
