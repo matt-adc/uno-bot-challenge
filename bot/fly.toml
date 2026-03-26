@@ -1,0 +1,36 @@
+# Fly.io configuration for UNO Bot
+# Replace "YOUR_APP_NAME" with the actual app name provided by the challenge organizers
+
+app = "YOUR_APP_NAME"
+primary_region = "sjc"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+
+[[services]]
+  protocol = "TCP"
+  internal_port = 8080
+  
+  [services.ports]
+    port = 80
+    handlers = ["http"]
+  
+  [services.ports]
+    port = 443
+    handlers = ["tls", "http"]
+
+[env]
+  # Environment variables - add any configuration here
+  LOG_LEVEL = "INFO"
+
+# Machine resource configuration (minimal for cost-efficiency)
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1
