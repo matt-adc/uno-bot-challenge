@@ -231,6 +231,9 @@ class GameSimulator:
             },
         )
 
+        # Deal hands first so top_card is set
+        self.deal_initial_hands()
+
         # Send round_started event
         self.send_event(
             "round_started",
@@ -246,9 +249,6 @@ class GameSimulator:
                 "topCard": self.top_card.to_dict_no_id(),
             },
         )
-
-        # Deal hands
-        self.deal_initial_hands()
 
         # Play turns
         bot_won = False
